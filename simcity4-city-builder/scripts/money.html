@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SimCity 4 money editor</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#f3f3f0);--p:light-dark(#e4e4e0,#2c2c2a);--m:light-dark(#555,#b9b9b4)}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Hanken Grotesk","Segoe UI",system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:40px 20px}h1{font-size:36px;line-height:1.05;margin:0 0 8px}p{margin:0 0 20px;color:var(--m)}
+#drop{display:block;background:var(--p);padding:36px 20px;text-align:center;font-weight:600;cursor:pointer;border:3px solid transparent}#drop.over,#drop:focus-within{border-color:var(--ink)}
+#drop input{position:absolute;opacity:0;width:1px;height:1px}#ed{margin-top:28px}#name{font-weight:600;overflow-wrap:anywhere}#current{font-size:44px;font-weight:600;line-height:1.1;margin:2px 0 22px}
+label.v{display:block;font-weight:600;margin-bottom:6px}#amount{width:100%;font:600 24px inherit;font-size:24px;padding:12px;border:2px solid var(--ink);background:var(--bg);color:var(--ink)}
+.op{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 22px}button{font:600 16px "Hanken Grotesk","Segoe UI",system-ui,sans-serif;min-height:44px;padding:8px 16px;border:2px solid var(--ink);background:none;color:var(--ink);cursor:pointer}
+#save{background:#ffe600;color:#111;border-color:#ffe600;width:100%;font-size:19px;min-height:54px}button:focus-visible,#amount:focus-visible{outline:3px solid #8a7d00;outline-offset:2px}
+#msg{margin-top:18px;font-weight:600;color:var(--ink)}ol{padding-left:22px;color:var(--m)}
+</style></head><body><main>
+<h1>SimCity 4 money editor</h1><p>The save is changed here on your computer and is not sent anywhere. The original file stays as it is.</p>
+<label id="drop">Choose or drop the city file (.sc4)<input type="file" id="file" accept=".sc4"></label>
+<section id="ed" hidden><div id="name"></div><div>Current money</div><div id="current"></div>
+<label class="v" for="amount">New amount</label><input id="amount" inputmode="numeric" autocomplete="off" value="100,000,000">
+<div class="op"><button data-v="50000000">50 million</button><button data-v="100000000">100 million</button><button data-v="500000000">500 million</button><button data-v="1000000000">1 billion</button></div>
+<button id="save">Download the save with the new amount</button></section>
+<div id="msg" role="status"></div>
+<h2 style="font-size:22px;margin:36px 0 8px">How to use</h2>
+<ol><li>The city must already be founded: on founding, the game sets the money for the chosen difficulty. Save it and close the game.</li><li>Choose the city file here. It is in Documents, SimCity 4, Regions, in the folder of your region.</li><li>Keep a copy of the original in another folder.</li><li>Put the downloaded file in place of the original, with the same name. If the browser adds something like “(1)” to the name, remove it.</li></ol>
+</main><script>
+/*CORE*/
+const TB=new Int32Array(256);for(let i=0;i<256;i++){let c=i<<24;for(let k=0;k<8;k++)c=c<0?(c<<1)^0x04C11DB7:c<<1;TB[i]=c}
+function crc(d){let c=-1;const n=Math.min(d.length,250000);for(let i=0;i<n;i++)c=(c<<8)^TB[((c>>>24)^d[i])&255];return c>>>0}
+function expand(d){ // QFS with 4 size bytes before
+  if(d[4]!==0x10||d[5]!==0xfb)throw Error('unknown compression');
+  const n=d[6]<<16|d[7]<<8|d[8],o=new Uint8Array(n);let i=9,j=0;
+  while(i<d.length){const c=d[i];let p,l=0,f=0;
+    if(c<0x80){p=c&3;l=((c&0x1c)>>2)+3;f=((c&0x60)<<3)+d[i+1]+1;i+=2}
+    else if(c<0xc0){p=d[i+1]>>6;l=(c&0x3f)+4;f=((d[i+1]&0x3f)<<8)+d[i+2]+1;i+=3}
+    else if(c<0xe0){p=c&3;l=((c&0x0c)<<6)+d[i+3]+5;f=((c&0x10)<<12)+(d[i+1]<<8)+d[i+2]+1;i+=4}
+    else if(c<0xfc){p=((c&0x1f)<<2)+4;i++}else{p=c&3;i++}
+    while(p--)o[j++]=d[i++];while(l--){o[j]=o[j-f];j++}
+    if(c>=0xfc)break}
+  if(j!==n)throw Error('incomplete money data');return o}
+function compress(d){ // literal copy only: larger, but valid
+  const o=[0x10,0xfb,d.length>>16,d.length>>8&255,d.length&255];let i=0;
+  while(d.length-i>=4){const n=Math.min(112,(d.length-i>>2)*4);o.push(0xe0+(n>>2)-1,...d.subarray(i,i+n));i+=n}
+  o.push(0xfc|d.length-i,...d.subarray(i));const n=o.length+4;return Uint8Array.from([n&255,n>>8&255,n>>16&255,n>>>24,...o])}
+function openSave(b){
+  const v=new DataView(b.buffer,b.byteOffset,b.byteLength);if(b.length<96||v.getUint32(0,true)!==0x46504244)throw Error('this file is not a SimCity 4 save');
+  const n=v.getUint32(36,true),off=v.getUint32(40,true),E=[];
+  for(let i=0;i<n;i++){const k=off+20*i,e=[0,4,8,12,16].map(q=>v.getUint32(k+q,true));E.push({t:e[0],g:e[1],i:e[2],o:e[3],s:e[4]})}
+  const c=E.find(e=>e.t===0xE990BE01),dir=E.find(e=>e.t===0xE86B1EEF);if(!c)throw Error('money not found in this file');
+  let comp=false;if(dir)for(let q=dir.o;q<dir.o+dir.s;q+=16)if(v.getUint32(q,true)===c.t&&v.getUint32(q+8,true)===c.i)comp=true;
+  const raw=b.slice(c.o,c.o+c.s),d=comp?expand(raw):raw,w=new DataView(d.buffer);
+  if(w.getUint32(0,true)!==d.length||w.getUint32(4,true)!==crc(d.subarray(8)))throw Error('the money data does not match its checksum; nothing was changed');
+  return{b,E,c,comp,d,amount:w.getBigInt64(14,true)}}
+function setMoney(s,amount){
+  const d=s.d.slice(),w=new DataView(d.buffer);w.setBigInt64(14,BigInt(amount),true);w.setBigInt64(22,BigInt(amount),true);w.setUint32(4,crc(d.subarray(8)),true);
+  const fresh=s.comp?compress(d):d,tot=96+s.E.reduce((a,e)=>a+(e===s.c?fresh.length:e.s),0),o=new Uint8Array(tot+20*s.E.length),v=new DataView(o.buffer);
+  o.set(s.b.subarray(0,96));let p=96,q=tot;
+  for(const e of s.E){const r=e===s.c?fresh:s.b.subarray(e.o,e.o+e.s);o.set(r,p);[e.t,e.g,e.i,p,r.length].forEach((x,k)=>v.setUint32(q+4*k,x,true));p+=r.length;q+=20}
+  v.setUint32(36,s.E.length,true);v.setUint32(40,tot,true);v.setUint32(44,20*s.E.length,true);[48,52,56].forEach(k=>v.setUint32(k,0,true));return o}
+/*END*/
+const $=i=>document.getElementById(i),fmt=n=>'§'+BigInt(n).toLocaleString('en-US');let S=null,N='';
+async function load(f){$('msg').textContent='';$('ed').hidden=true;if(!f)return;try{S=openSave(new Uint8Array(await f.arrayBuffer()));N=f.name;$('name').textContent=N;$('current').textContent=fmt(S.amount);$('ed').hidden=false}catch(e){S=null;$('msg').textContent='It did not work: '+e.message+'.'}}
+$('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};
+for(const t of['dragover','dragleave','drop'])$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.toggle('over',t==='dragover');if(t==='drop')load(e.dataTransfer.files[0])});
+$('amount').oninput=e=>{const d=e.target.value.replace(/\D/g,'').slice(0,10);e.target.value=d?Number(d).toLocaleString('en-US'):''};
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>$('amount').value=Number(b.dataset.v).toLocaleString('en-US'));
+$('save').onclick=()=>{const v=Number($('amount').value.replace(/\D/g,''));if(!v||v>1e9){$('msg').textContent='Use an amount from 1 to 1 billion.';return}
+  try{const o=setMoney(S,v);if(openSave(o).amount!==BigInt(v))throw Error('the check failed');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([o],{type:'application/octet-stream'}));a.download=N;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);$('msg').textContent='Done: '+N+' with '+fmt(v)+'. Replace the file in the region folder.'}catch(e){$('msg').textContent='It did not work: '+e.message+'.'}};
+</script></body></html>
